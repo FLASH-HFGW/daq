@@ -143,15 +143,23 @@ function rt1_moveTo(id){
 }
 
 
-/* Browser equivalent of Calibration.py::Get_HTTP_Result(). */
-function Get_HTTP_Result(CmdToSend) {
+// Route rack requests through MIDAS so they also work over an SSH tunnel.
+function Get_HTTP_Result(command) {
 
-  var switchUrl = "http://192.168.2.113/:" + CmdToSend;
-
-  return fetch(switchUrl, {
-    method: "GET",
-    mode: "no-cors",
-    cache: "no-store"
+  return mjsonrpc_call("jrpc", {
+    client_name: "CryoSwitch",
+    cmd: "rack_set",
+    args: command,
+    max_reply_length: 2048
+  }).then(function(rpc) {
+    if (!rpc || !rpc.result || rpc.result.status !== 1) {
+      throw new Error("Frontend CryoSwitch non disponibile: verificare che sia avviato e aggiornato.");
+    }
+    let reply = JSON.parse(rpc.result.reply);
+    if (!reply.ok) {
+      throw new Error(reply.error || "Comando rack non eseguito.");
+    }
+    return reply;
   });
 
 }
@@ -185,12 +193,12 @@ function rack_moveTo(switchLabel, port) {
   status.classList.remove("error");
   status.textContent = "Invio " + command + "...";
 
-  Get_HTTP_Result(command).then(function() {
+  return Get_HTTP_Result(command).then(function() {
     setRackSwitchState(switchLabel, port);
     status.textContent = command + " inviato al cassetto.";
   }).catch(function(error) {
     status.classList.add("error");
-    status.textContent = "Nessuna risposta dal cassetto: controllare IP e collegamenti.";
+    status.textContent = error.message || "Comunicazione con il rack tramite MIDAS non riuscita.";
     console.error(error);
   }).finally(function() {
     setRackControlsDisabled(false);
@@ -216,14 +224,14 @@ function rack_switchPreset(presetName) {
     });
   });
 
-  commandSequence.then(function() {
+  return commandSequence.then(function() {
     switchLabels.forEach(function(switchLabel) {
       setRackSwitchState(switchLabel, preset[switchLabel]);
     });
     status.textContent = "Combinazione " + presetName + " impostata.";
   }).catch(function(error) {
     status.classList.add("error");
-    status.textContent = "Impossibile impostare " + presetName + ": controllare IP e collegamenti.";
+    status.textContent = "Impossibile impostare " + presetName + ": " + (error.message || "errore di comunicazione MIDAS.");
     console.error(error);
   }).finally(function() {
     setRackControlsDisabled(false);

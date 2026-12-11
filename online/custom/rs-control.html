@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+
+    <link rel="stylesheet" href="/midas.css">
+
+    <script src="/controls.js"></script>
+    <script src="/midas.js"></script>
+    <script src="/mhttpd.js"></script>
+
+    <title>Tuning</title>
+
+    <style>
+
+        .rs-container {
+            width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+        }
+
+        .instrument-header {
+            width: 100%;
+            box-sizing: border-box;
+            margin-bottom: 4px;
+        }
+
+        .frame-wrapper {
+            position: relative;
+            overflow: hidden;
+            margin-bottom: 5px;
+        }
+
+        .rs-frame {
+            position: absolute;
+            top: 0;
+            left: 0;
+            border: 0;
+            background: white;
+            transform-origin: top left;
+            display: block;
+            max-width: none;
+            max-height: none;
+        }
+
+        /* Rohde & Schwarz */
+
+        #rs105 {
+            width: 1400px;
+            height: 820px;
+        }
+
+        /* attocube */
+
+        #atto106 {
+            width: 1400px;
+            height: 650px;
+        }
+
+    </style>
+
+    <script>
+
+        /* Instrument dimensions */
+
+        const RS_WIDTH = 1400;
+        const RS_HEIGHT = 820;
+
+        const ATTO_WIDTH = 1400;
+        const ATTO_HEIGHT = 650;
+
+        /* Scaling parameters */
+
+        const MAX_SCALE = 1.0;
+        const VERTICAL_MARGIN = 0;
+
+        function resize_instruments() {
+
+            const container =
+                document.getElementById("rs-container");
+
+            const availableWidth = container.clientWidth;
+
+            const availableHeight = Math.max(
+                1,
+                window.innerHeight -
+                container.getBoundingClientRect().top -
+                VERTICAL_MARGIN
+            );
+
+            const totalWidth = Math.max(
+                RS_WIDTH,
+                ATTO_WIDTH
+            );
+
+            const totalHeight =
+                RS_HEIGHT + ATTO_HEIGHT;
+
+            const scale = Math.min(
+                availableWidth / totalWidth,
+                availableHeight / totalHeight,
+                MAX_SCALE
+            );
+
+            function resize_frame(id, width, height) {
+
+                const frame =
+                    document.getElementById(id);
+
+                const wrapper =
+                    document.getElementById(id + "-wrapper");
+
+                frame.style.width = `${width}px`;
+                frame.style.height = `${height}px`;
+
+                frame.style.transform = `scale(${scale})`;
+
+                wrapper.style.width = `${width * scale}px`;
+                wrapper.style.height = `${height * scale}px`;
+
+            }
+
+            resize_frame(
+                "rs105",
+                RS_WIDTH,
+                RS_HEIGHT
+            );
+
+            resize_frame(
+                "atto106",
+                ATTO_WIDTH,
+                ATTO_HEIGHT
+            );
+
+        }
+
+        function init_page() {
+
+            mjsonrpc_set_url(window.location.origin + "/");
+
+            mhttpd_init("rs-control", 2000, function() {
+
+                resize_instruments();
+
+                document.getElementById("rs105").src =
+                    "http://192.168.2.105/instrumentctrl/vnc/vnc_control.php?mID=7";
+
+                document.getElementById("atto106").src =
+                    "http://192.168.2.106/";
+
+                const observer =
+                    new ResizeObserver(resize_instruments);
+
+                observer.observe(
+                    document.getElementById("rs-container")
+                );
+
+                window.addEventListener(
+                    "resize",
+                    resize_instruments
+                );
+
+            });
+
+        }
+
+    </script>
+
+</head>
+
+<body class="mcss" onload="init_page();">
+
+    <div id="mheader"></div>
+
+    <div id="msidenav"></div>
+
+    <div id="mmain">
+
+        <div id="rs-container" class="rs-container">
+
+            <div class="mtableheader instrument-header">
+                Rohde &amp; Schwarz - 192.168.2.105
+            </div>
+
+            <div id="rs105-wrapper" class="frame-wrapper">
+
+                <iframe
+                    id="rs105"
+                    class="rs-frame">
+                </iframe>
+
+            </div>
+
+            <div class="mtableheader instrument-header">
+                attocube - 192.168.2.106
+            </div>
+
+            <div id="atto106-wrapper" class="frame-wrapper">
+
+                <iframe
+                    id="atto106"
+                    class="rs-frame">
+                </iframe>
+
+            </div>
+
+        </div>
+
+    </div>
+
+</body>
+
+</html>

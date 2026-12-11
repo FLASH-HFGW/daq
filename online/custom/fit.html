@@ -236,6 +236,40 @@ const FIT_RESULT_POLL_MS = 250;
 const FIT_PARAMETER_NAMES = [
   "Abs12", "f0", "Q0", "beta1", "beta2", "Abs21", "Abs22", "q22"
 ];
+const FIT_DEFAULTS = {
+  //       guess    min     max
+  Abs12: [0.00045, 0.0001, 0.0008],
+  Q0:    [60000,   45000,  75000],
+  beta1: [0.001,   0.0001, 1],
+  beta2: [1.5,     1,      3],
+  Abs21: [2550,    500,    4000],
+  Abs22: [20,      5,      30]
+};
+const FIT_MODE_DEFAULTS = {
+  Mode1: {
+    //       guess    min     max
+    Abs12: [0.0002,  0.0001, 0.0003],
+    Q0:    [45000,   35000,  65000],
+    beta1: [0.0008,  0.0003, 0.003],
+    beta2: [1.5,     1,      2.5],
+    Abs21: [1250,    1000,   1800],
+    Abs22: [15.8,    10,     25]
+  },
+  Mode2: {
+    Q0:    [55000,   35000,  75000],
+    beta2: [1.3,     1,      3],
+    Abs12: [0.0002,  0.0001, 0.0003],
+    Abs21: [1250,    1000,   1800],
+    Abs22: [15.8,    10,     25]
+  },
+  Mode3: {
+    Q0:    [39000,   30000,  65000],
+    beta2: [1.5,     1,      5],
+    Abs12: [0.0002,  0.0001, 0.0003],
+    Abs21: [1250,    800,    1800],
+    Abs22: [15.8,    7,      25]
+  }
+};
 
 let fitFlameTimer;
 let fitFrequencyRangeAutomatic = true;
@@ -249,8 +283,6 @@ const fitAbsLimitsAutomatic = {
 window.onload = function() {
   mhttpd_init("Fit");
   resetFitFrequencyRange();
-  resetFitBeta2();
-  resetFitAbs();
   readFitMode();
 };
 
@@ -269,7 +301,7 @@ function readFitMode() {
       fitMode.value = mode;
     }
 
-    setModeQ0Guess(fitMode.value);
+    setModeDefaults(fitMode.value);
     return loadModeFrequency(fitMode.value);
   }).catch(function(error) {
     console.error(error);
@@ -302,10 +334,8 @@ function setFitMode() {
 }
 
 function saveFitMode() {
-  setModeQ0Guess(document.getElementById("fitMode").value);
+  setModeDefaults(document.getElementById("fitMode").value);
   resetFitFrequencyRange();
-  resetFitBeta2();
-  resetFitAbs();
   setFitMode().then(function(selectedMode) {
     return loadModeFrequency(selectedMode);
   }).catch(function(error) {
@@ -314,11 +344,23 @@ function saveFitMode() {
   });
 }
 
-function setModeQ0Guess(mode) {
-  document.querySelector('.fitGuess[data-parameter="Q0"]').value =
-    mode === "Mode3" ? "39000" : "53000";
-  document.querySelector('.fitMin[data-parameter="Q0"]').value =
-    mode === "Mode3" ? "30000" : "48000";
+function setModeDefaults(mode) {
+  let defaults = Object.assign({}, FIT_DEFAULTS, FIT_MODE_DEFAULTS[mode]);
+
+  Object.keys(defaults).forEach(function(name) {
+    ["fitGuess", "fitMin", "fitMax"].forEach(function(className, i) {
+      document.querySelector('.' + className + '[data-parameter="' + name + '"]').value =
+        defaults[name][i];
+    });
+  });
+
+  // Values come from the table: disable the automatic estimates.
+  fitBeta2Automatic = false;
+  Object.keys(fitAbsAutomatic).forEach(function(name) {
+    fitAbsAutomatic[name] = false;
+    fitAbsLimitsAutomatic.min[name] = false;
+    fitAbsLimitsAutomatic.max[name] = false;
+  });
 }
 
 function resetFitFrequencyRange() {
@@ -455,6 +497,15 @@ function buildFitRequest(selectedMode) {
     maximum[FIT_PARAMETER_NAMES.indexOf(name)] = null;
   });
 
+  let fixed = Array.from(document.querySelectorAll(".fitFixed:checked"))
+    .map(function(box) { return box.dataset.parameter; });
+  let fixedWithoutGuess = fixed.filter(function(name) {
+    return automaticParameters.includes(name);
+  });
+  if (fixedWithoutGuess.length > 0) {
+    throw new Error("Inserisci Guess Val per fissare: " + fixedWithoutGuess.join(", "));
+  }
+
   if (!fitFrequencyRangeAutomatic &&
       (fminInput === "" || fmaxInput === "" ||
        !Number.isFinite(fminGhz) || !Number.isFinite(fmaxGhz) ||
@@ -481,6 +532,7 @@ function buildFitRequest(selectedMode) {
     parameter_names: FIT_PARAMETER_NAMES,
     beta2_auto: fitBeta2Automatic,
     abs_auto: fitAbsAutomatic,
+    fixed: fixed,
     guess: guess,
     min: minimum,
     max: maximum
@@ -652,7 +704,7 @@ function displayFitResults(result) {
     document.getElementById("fitValue" + index).textContent =
       formatFitNumber(parameter.value);
     document.getElementById("fitError" + index).textContent =
-      formatFitNumber(parameter.error);
+      parameter.fixed ? "fixed" : formatFitNumber(parameter.error);
   });
 
   document.getElementById("fitSummary").textContent =
@@ -788,15 +840,16 @@ function startFit() {
               <th>Guess Val</th>
               <th>Min</th>
               <th>Max</th>
+              <th>Fix</th>
             </tr>
-            <tr><td>Abs12</td><td><input class="fitGuess" data-parameter="Abs12" type="number" step="any" placeholder="automatico da S12" oninput="markFitAbsManual(this)"></td><td><input class="fitMin" data-parameter="Abs12" type="number" step="any" placeholder="Guess -25%" oninput="markFitAbsLimitManual(this, 'min')"></td><td><input class="fitMax" data-parameter="Abs12" type="number" step="any" placeholder="Guess +25%" oninput="markFitAbsLimitManual(this, 'max')"></td></tr>
-            <tr><td>f0 [GHz]</td><td><input class="fitGuess" data-parameter="f0" type="number" step="any" value="8.7364"></td><td><input class="fitMin" data-parameter="f0" type="number" step="any" value="8.73"></td><td><input class="fitMax" data-parameter="f0" type="number" step="any" value="8.75"></td></tr>
-            <tr><td>Q0</td><td><input class="fitGuess" data-parameter="Q0" type="number" step="any" value="53000"></td><td><input class="fitMin" data-parameter="Q0" type="number" step="any" value="48000"></td><td><input class="fitMax" data-parameter="Q0" type="number" step="any" value="65000"></td></tr>
-            <tr><td>beta1</td><td><input class="fitGuess" data-parameter="beta1" type="number" step="any" value="0.08"></td><td><input class="fitMin" data-parameter="beta1" type="number" step="any" value="0.0001"></td><td><input class="fitMax" data-parameter="beta1" type="number" step="any" value="10"></td></tr>
-            <tr><td>beta2</td><td><input class="fitGuess" data-parameter="beta2" type="number" step="any" placeholder="automatico da QL" oninput="markFitBeta2Manual()"></td><td><input class="fitMin" data-parameter="beta2" type="number" step="any" value="0.1"></td><td><input class="fitMax" data-parameter="beta2" type="number" step="any" value="8"></td></tr>
-            <tr><td>Abs21</td><td><input class="fitGuess" data-parameter="Abs21" type="number" step="any" placeholder="automatico da S21" oninput="markFitAbsManual(this)"></td><td><input class="fitMin" data-parameter="Abs21" type="number" step="any" placeholder="Guess -20%" oninput="markFitAbsLimitManual(this, 'min')"></td><td><input class="fitMax" data-parameter="Abs21" type="number" step="any" placeholder="Guess +20%" oninput="markFitAbsLimitManual(this, 'max')"></td></tr>
-            <tr><td>Abs22</td><td><input class="fitGuess" data-parameter="Abs22" type="number" step="any" placeholder="automatico da S22" oninput="markFitAbsManual(this)"></td><td><input class="fitMin" data-parameter="Abs22" type="number" step="any" placeholder="Guess -15%" oninput="markFitAbsLimitManual(this, 'min')"></td><td><input class="fitMax" data-parameter="Abs22" type="number" step="any" placeholder="Guess +15%" oninput="markFitAbsLimitManual(this, 'max')"></td></tr>
-            <tr><td>q22</td><td><input class="fitGuess" data-parameter="q22" type="number" step="any" value="0"></td><td><input class="fitMin" data-parameter="q22" type="number" step="any" value="-1"></td><td><input class="fitMax" data-parameter="q22" type="number" step="any" value="1"></td></tr>
+            <tr><td>Abs12</td><td><input class="fitGuess" data-parameter="Abs12" type="number" step="any" placeholder="automatico da S12" oninput="markFitAbsManual(this)"></td><td><input class="fitMin" data-parameter="Abs12" type="number" step="any" placeholder="Guess -25%" oninput="markFitAbsLimitManual(this, 'min')"></td><td><input class="fitMax" data-parameter="Abs12" type="number" step="any" placeholder="Guess +25%" oninput="markFitAbsLimitManual(this, 'max')"></td><td><input class="fitFixed" data-parameter="Abs12" type="checkbox" title="Fissa Abs12 nel fit"></td></tr>
+            <tr><td>f0 [GHz]</td><td><input class="fitGuess" data-parameter="f0" type="number" step="any" value="8.7364"></td><td><input class="fitMin" data-parameter="f0" type="number" step="any" value="8.73"></td><td><input class="fitMax" data-parameter="f0" type="number" step="any" value="8.75"></td><td><input class="fitFixed" data-parameter="f0" type="checkbox" title="Fissa f0 nel fit"></td></tr>
+            <tr><td>Q0</td><td><input class="fitGuess" data-parameter="Q0" type="number" step="any" value="53000"></td><td><input class="fitMin" data-parameter="Q0" type="number" step="any" value="48000"></td><td><input class="fitMax" data-parameter="Q0" type="number" step="any" value="65000"></td><td><input class="fitFixed" data-parameter="Q0" type="checkbox" title="Fissa Q0 nel fit"></td></tr>
+            <tr><td>beta1</td><td><input class="fitGuess" data-parameter="beta1" type="number" step="any" value="0.08"></td><td><input class="fitMin" data-parameter="beta1" type="number" step="any" value="0.0001"></td><td><input class="fitMax" data-parameter="beta1" type="number" step="any" value="10"></td><td><input class="fitFixed" data-parameter="beta1" type="checkbox" title="Fissa beta1 nel fit"></td></tr>
+            <tr><td>beta2</td><td><input class="fitGuess" data-parameter="beta2" type="number" step="any" placeholder="automatico da QL" oninput="markFitBeta2Manual()"></td><td><input class="fitMin" data-parameter="beta2" type="number" step="any" value="0.1"></td><td><input class="fitMax" data-parameter="beta2" type="number" step="any" value="8"></td><td><input class="fitFixed" data-parameter="beta2" type="checkbox" title="Fissa beta2 nel fit"></td></tr>
+            <tr><td>Abs21</td><td><input class="fitGuess" data-parameter="Abs21" type="number" step="any" placeholder="automatico da S21" oninput="markFitAbsManual(this)"></td><td><input class="fitMin" data-parameter="Abs21" type="number" step="any" placeholder="Guess -20%" oninput="markFitAbsLimitManual(this, 'min')"></td><td><input class="fitMax" data-parameter="Abs21" type="number" step="any" placeholder="Guess +20%" oninput="markFitAbsLimitManual(this, 'max')"></td><td><input class="fitFixed" data-parameter="Abs21" type="checkbox" title="Fissa Abs21 nel fit"></td></tr>
+            <tr><td>Abs22</td><td><input class="fitGuess" data-parameter="Abs22" type="number" step="any" placeholder="automatico da S22" oninput="markFitAbsManual(this)"></td><td><input class="fitMin" data-parameter="Abs22" type="number" step="any" placeholder="Guess -15%" oninput="markFitAbsLimitManual(this, 'min')"></td><td><input class="fitMax" data-parameter="Abs22" type="number" step="any" placeholder="Guess +15%" oninput="markFitAbsLimitManual(this, 'max')"></td><td><input class="fitFixed" data-parameter="Abs22" type="checkbox" title="Fissa Abs22 nel fit"></td></tr>
+            <tr><td>q22</td><td><input class="fitGuess" data-parameter="q22" type="number" step="any" value="0"></td><td><input class="fitMin" data-parameter="q22" type="number" step="any" value="-1"></td><td><input class="fitMax" data-parameter="q22" type="number" step="any" value="1"></td><td><input class="fitFixed" data-parameter="q22" type="checkbox" title="Fissa q22 nel fit"></td></tr>
           </table>
 
           <div class="fitResultsWrapper" id="fitResultsWrapper">

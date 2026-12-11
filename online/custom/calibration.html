@@ -73,6 +73,18 @@ select {
   padding: 5px;
 }
 
+.saveAllDialog {
+  display: none;
+  position: fixed;
+  top: 30%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  background-color: white;
+  border: 2px solid #174a73;
+  font-size: 18px;
+}
+
 </style>
 
 
@@ -103,6 +115,22 @@ const AUTO_DETECT_STATUS_PATH = "/Equipment/VNA/vnaCalib/Auto_detect_status";
 const HAS_CHANGED_PATH  = VNA_BASE + "hasChanged";
 const CALIB_STATE_PATH  = VNA_BASE + "Calib_state";
 const START_CALIB_PATH  = VNA_BASE + "Start_Calib";
+
+const VNA_PRESETS = {
+  S22cav: ["S21", 300,-60],
+  S21cav: ["S21", 300, -60],
+  S12cav: ["S12", 30, 10],
+  S11cav: ["S11", 30, -20]
+};
+let saveAllInProgress = false;
+const SAVE_ALL_MODES = ["S22cav", "S21cav", "S12cav"];
+const SAVE_ALL_POWER_PATH = "/Equipment/VNA/vnaCalib/SaveAll_power_";
+// Mode (Mode1/2/3) whose powers the open Save All dialog is editing.
+let saveAllMode = null;
+
+function saveAllPowerPath(mode, measurement) {
+  return SAVE_ALL_POWER_PATH + mode + "_" + measurement;  // e.g. ..._Mode2_S21cav
+}
 
 /* =========================
    Spectrum Analyzer paths
@@ -207,7 +235,7 @@ function readAutoDetectValues() {
       formatModeFrequency(data[2]);
     document.getElementById("autoDetectStatusDisplay").innerText = status;
 
-    autoDetectButton.disabled = requestActive;
+    autoDetectButton.disabled = requestActive || saveAllInProgress;
     autoDetectButton.value = requestActive ? "RUNNING..." : "Auto Detect";
 
   }).catch(function(error) {
@@ -324,29 +352,264 @@ function startVnaSweepOnly() {
 }
 
 
-function startCalibration(calibState) {
+function startVnaContinuousSweep() {
 
-  let paths = [
-    HAS_CHANGED_PATH,
-    CALIB_STATE_PATH,
-    START_CALIB_PATH
-  ];
+  mjsonrpc_db_paste(
+    [CALIB_STATE_PATH, START_CALIB_PATH, HAS_CHANGED_PATH],
+    ["cont", true, true]
+  ).then(function() {
 
-  let values = [
-    true,
-    calibState,
-    true
-  ];
-
-  mjsonrpc_db_paste(paths, values).then(function() {
-
-    console.log("VNA calibration started: " + calibState);
+    console.log("VNA continuous sweep started");
 
   }).catch(function(error) {
 
     console.error(error);
     mjsonrpc_error_alert(error);
 
+  });
+
+}
+
+
+function Get_HTTP_Result(command) {
+
+  return mjsonrpc_call("jrpc", {
+    client_name: "CryoSwitch",
+    cmd: "rack_set",
+    args: command,
+    max_reply_length: 2048
+  }).then(function(rpc) {
+    if (!rpc || !rpc.result || rpc.result.status !== 1) {
+      throw new Error("Frontend CryoSwitch non disponibile: verificare che sia avviato e aggiornato.");
+    }
+    let reply = JSON.parse(rpc.result.reply);
+    if (!reply.ok) {
+      throw new Error(reply.error || "Comando rack non eseguito.");
+    }
+    return reply;
+  });
+
+}
+
+
+function rack_moveTo(switchLabel, port) {
+
+  return Get_HTTP_Result("SET" + switchLabel + "=" + port);
+
+}
+
+
+function rack_switchPreset(presetName) {
+
+  const presets = {
+    S22cav: { A: 1, B: 0, C: 1 },
+    S21cav: { A: 0, B: 0, C: 1 },
+    S12cav: { A: 0, B: 1, C: 0 },
+    S11cav: { A: 0, B: 0, C: 0 }
+  };
+  const preset = presets[presetName];
+  let sequence = Promise.resolve();
+
+  Object.keys(preset).forEach(function(switchLabel) {
+    sequence = sequence.then(function() {
+      return rack_moveTo(switchLabel, preset[switchLabel]);
+    });
+  });
+
+  return sequence;
+
+}
+
+
+function applyCalibrationPreset(presetName) {
+
+  const buttons = Object.keys(VNA_PRESETS).map(function(name) {
+    const id = "btnCalibrate" + name;
+    return document.getElementById(id);
+  });
+  buttons.forEach(function(button) { button.disabled = true; });
+
+  return rack_switchPreset(presetName).then(function() {
+    return mjsonrpc_db_paste(
+      [SCATTER_PATH, IFBW_PATH, POWER_PATH, FORMAT_PATH, HAS_CHANGED_PATH],
+      VNA_PRESETS[presetName].concat(["MLOG", true])
+    );
+  }).then(function(rpc) {
+    if (rpc.result.status.some(function(code) { return code !== 1; })) {
+      throw new Error("Scrittura dei parametri VNA in ODB non riuscita.");
+    }
+    readVnaValues();
+  }).catch(function(error) {
+    console.error(error);
+    mjsonrpc_error_alert(error);
+  }).finally(function() {
+    buttons.forEach(function(button) { button.disabled = saveAllInProgress; });
+  });
+
+}
+
+
+function startCalibration(calibState, propagateErrors = false) {
+
+  let paths = [
+    CALIB_STATE_PATH,
+    START_CALIB_PATH,
+    HAS_CHANGED_PATH
+  ];
+
+  let values = [
+    calibState,
+    true,
+    true
+  ];
+
+  // Signal hasChanged last, once the state and start request are written.
+  return mjsonrpc_db_paste(paths, values).then(function(rpc) {
+
+    if (rpc.result.status.some(function(code) { return code !== 1; })) {
+      throw new Error("Avvio della calibrazione " + calibState + " non riuscito.");
+    }
+
+    console.log("VNA calibration started: " + calibState);
+
+  }).catch(function(error) {
+
+    if (propagateErrors) {
+      throw error;
+    }
+    console.error(error);
+    mjsonrpc_error_alert(error);
+
+  });
+
+}
+
+async function waitForVnaIdle() {
+  const deadline = Date.now() + 10 * 60 * 1000;
+  while (true) {
+    const rpc = await mjsonrpc_db_get_values([
+      START_CALIB_PATH, HAS_CHANGED_PATH, AUTO_DETECT_REQUEST_PATH
+    ]);
+    if (!rpc || !rpc.result || !rpc.result.status ||
+        rpc.result.status.length !== 3 ||
+        rpc.result.status.some(function(code) { return code !== 1; }) ||
+        !rpc.result.data || rpc.result.data.length !== 3) {
+      throw new Error("Impossibile leggere lo stato del VNA.");
+    }
+    if (rpc.result.data.every(function(value) {
+      return value === false || value === 0 || value === "0" || value === "false";
+    })) {
+      return;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error("Timeout in attesa del VNA: sequenza di salvataggio interrotta.");
+    }
+    await new Promise(function(resolve) { window.setTimeout(resolve, 500); });
+  }
+}
+
+async function saveAllCalibrations(powers) {
+  if (saveAllInProgress) {
+    return;
+  }
+  saveAllInProgress = true;
+  const controls = Array.from(document.querySelectorAll(
+    ".vnaBox input, .vnaBox select, .vnaBox button, #btnAutoDetectModes"
+  )).map(function(control) {
+    return { element: control, disabled: control.disabled };
+  });
+  controls.forEach(function(control) { control.element.disabled = true; });
+
+  try {
+    await waitForVnaIdle();
+    for (const mode of ["S22cav", "S21cav", "S12cav"]) {
+      // Store parameters without triggering the frontend until startCalibration.
+      const rpc = await mjsonrpc_db_paste(
+        [SCATTER_PATH, IFBW_PATH, POWER_PATH],
+        [VNA_PRESETS[mode][0], VNA_PRESETS[mode][1], powers[mode]]
+      );
+      if (rpc.result.status.some(function(code) { return code !== 1; })) {
+        throw new Error("Scrittura dei parametri VNA per " + mode + " non riuscita.");
+      }
+      await startCalibration(mode, true);
+      // The frontend switches the rack, saves the data, then clears both flags.
+      await waitForVnaIdle();
+    }
+  } catch (error) {
+    console.error(error);
+    mjsonrpc_error_alert(error);
+  } finally {
+    saveAllInProgress = false;
+    controls.forEach(function(control) { control.element.disabled = control.disabled; });
+    readVnaValues();
+    readAutoDetectValues();
+  }
+}
+
+function openSaveAllDialog() {
+
+  // Read the mode once: changing Description while the dialog is open must not
+  // redirect the powers to another mode.
+  let selectedMode = document.getElementById("descriptionValue").value;
+  let paths = SAVE_ALL_MODES.map(function(measurement) {
+    return saveAllPowerPath(selectedMode, measurement);
+  });
+
+  mjsonrpc_db_get_values(paths).then(function(rpc) {
+
+    SAVE_ALL_MODES.forEach(function(measurement, i) {
+      document.getElementById("power" + measurement).value = rpc.result.data[i];
+    });
+    saveAllMode = selectedMode;
+    document.getElementById("saveAllModeLabel").innerText = selectedMode;
+    document.getElementById("saveAllDialog").style.display = "block";
+
+  }).catch(function(error) {
+
+    console.error(error);
+    mjsonrpc_error_alert(error);
+
+  });
+
+}
+
+function closeSaveAllDialog() {
+
+  document.getElementById("saveAllDialog").style.display = "none";
+
+}
+
+function confirmSaveAll() {
+
+  let powers = {};
+
+  for (const mode of SAVE_ALL_MODES) {
+    let value = document.getElementById("power" + mode).value;
+    if (value === "" || !Number.isFinite(Number(value))) {
+      alert("Invalid power for " + mode);
+      return;
+    }
+    powers[mode] = Number(value);
+  }
+
+  if (!saveAllMode) {
+    alert("Save All mode not set: reopen the dialog");
+    return;
+  }
+
+  let paths = SAVE_ALL_MODES.map(function(measurement) {
+    return saveAllPowerPath(saveAllMode, measurement);
+  });
+  let values = SAVE_ALL_MODES.map(function(mode) {
+    return powers[mode];
+  });
+
+  mjsonrpc_db_paste(paths, values).then(function() {
+    closeSaveAllDialog();
+    saveAllCalibrations(powers);
+  }).catch(function(error) {
+    console.error(error);
+    mjsonrpc_error_alert(error);
   });
 
 }
@@ -556,7 +819,7 @@ function saveSaCalibration() {
 <tr align="center">
   <td colspan="4" class="autoDetectNote">
     Before starting, select the S21cav signal path. The procedure uses
-    S21, MLOG, 2001 points, IFBW 300 Hz and power -47 dBm.
+    S21, MLOG, 2001 points, IFBW 300 Hz and power -58 dBm.
   </td>
 </tr>
 
@@ -626,33 +889,64 @@ function saveSaCalibration() {
     </div>
 
 
-    <input class="mbutton"
-           id="btnCalibrateS22cav"
-           type="button"
-           value="S22cav"
-           onclick="startCalibration('S22cav')"
-           style="padding:7px 20px;font-size:18px;margin:8px"><br>
-
-    <input class="mbutton"
-           id="btnCalibrateS21cav"
-           type="button"
-           value="S21cav"
-           onclick="startCalibration('S21cav')"
-           style="padding:7px 20px;font-size:18px;margin:8px"><br>
-
-    <input class="mbutton"
-           id="btnCalibrateS12cav"
-           type="button"
-           value="S12cav"
-           onclick="startCalibration('S12cav')"
-           style="padding:7px 20px;font-size:18px;margin:8px"><br>
-
-    <input class="mbutton"
-           id="btnCalibrateS11cav"
-           type="button"
-           value="S11cav"
-           onclick="startCalibration('S11cav')"
-           style="padding:7px 20px;font-size:18px;margin:8px">
+    <div style="display:grid; grid-template-columns:repeat(2, max-content); justify-content:center; align-items:center; text-align:center;">
+      <b>Preset</b>
+      <b>Save Data</b>
+      <input class="mbutton"
+             id="btnCalibrateS22cav"
+             type="button"
+             value="S22cav"
+             onclick="applyCalibrationPreset('S22cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnSaveS22"
+             type="button"
+             value="Save S22cav"
+             onclick="startCalibration('S22cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnCalibrateS21cav"
+             type="button"
+             value="S21cav"
+             onclick="applyCalibrationPreset('S21cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnSaveS21"
+             type="button"
+             value="Save S21cav"
+             onclick="startCalibration('S21cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnCalibrateS12cav"
+             type="button"
+             value="S12cav"
+             onclick="applyCalibrationPreset('S12cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnSaveS12"
+             type="button"
+             value="Save S12cav"
+             onclick="startCalibration('S12cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnCalibrateS11cav"
+             type="button"
+             value="S11cav"
+             onclick="applyCalibrationPreset('S11cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnSaveS11"
+             type="button"
+             value="Save S11cav"
+             onclick="startCalibration('S11cav')"
+             style="padding:7px 20px;font-size:18px;margin:8px">
+      <input class="mbutton"
+             id="btnSaveS22S21S12"
+             type="button"
+             value="Save S22, S21, S12 all at once"
+             onclick="openSaveAllDialog()"
+             style="grid-column:1 / -1;padding:7px 20px;font-size:18px;margin:30px 8px 8px">
+    </div>
 
   </td>
 
@@ -843,6 +1137,12 @@ function saveSaCalibration() {
            type="button"
            value="Start Sweep Only"
            onclick="startVnaSweepOnly()"
+           style="padding:7px 30px;font-size:18px;margin:10px">
+    <input class="mbutton"
+           id="btnStartVnaContinuousSweep"
+           type="button"
+           value="Continuous Sweep"
+           onclick="startVnaContinuousSweep()"
            style="padding:7px 30px;font-size:18px;margin:10px">
   </td>
 
@@ -1154,6 +1454,51 @@ function saveSaCalibration() {
 </tr>
 
 </table>
+
+
+<!-- =========================
+     Save all power dialog
+     ========================= -->
+
+<div id="saveAllDialog" class="saveAllDialog">
+<table class="mtable">
+
+<tr>
+  <th class="mtableheader" colspan="2"><span id="saveAllModeLabel"></span> &ndash; Save S22, S21, S12: power</th>
+</tr>
+
+<tr align="center">
+  <td>S22cav (dBm)</td>
+  <td><input id="powerS22cav" type="number" step="0.01"></td>
+</tr>
+
+<tr align="center">
+  <td>S21cav (dBm)</td>
+  <td><input id="powerS21cav" type="number" step="0.01"></td>
+</tr>
+
+<tr align="center">
+  <td>S12cav (dBm)</td>
+  <td><input id="powerS12cav" type="number" step="0.01"></td>
+</tr>
+
+<tr align="center">
+  <td colspan="2">
+    <input class="mbutton"
+           type="button"
+           value="Start"
+           onclick="confirmSaveAll()"
+           style="padding:7px 20px;font-size:18px;margin:8px">
+    <input class="mbutton"
+           type="button"
+           value="Cancel"
+           onclick="closeSaveAllDialog()"
+           style="padding:7px 20px;font-size:18px;margin:8px">
+  </td>
+</tr>
+
+</table>
+</div>
 
 </div>
 

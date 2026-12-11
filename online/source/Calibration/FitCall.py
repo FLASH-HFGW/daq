@@ -4,7 +4,7 @@ from iminuit import Minuit, cost
 
 
 
-def fitCall(file1,file2,file3,fitmin,fitmax,parini,parname,parmin,parmax):
+def fitCall(file1,file2,file3,fitmin,fitmax,parini,parname,parmin,parmax,fixed=()):
 
     x12,Re12,Im12 = np.genfromtxt(file1,unpack=True,delimiter=' ',usecols=(0,1,2))
     S12 = np.sqrt(Re12*Re12+Im12*Im12)
@@ -42,11 +42,9 @@ def fitCall(file1,file2,file3,fitmin,fitmax,parini,parname,parmin,parmax):
         m1.limits[l] = (parmin[l],parmax[l])
 
 
-    # m1.fixed['x1'] = True
-    # m1.fixed['x3'] = True
-    # m1.fixed['x4'] = True
-    # m1.fixed['x6'] = True
-    # m1.fixed['x7'] = True
+    # Parameters fixed from the fit page keep their initial (Guess) value.
+    for name in fixed:
+        m1.fixed[name] = True
 
     m1.migrad()
     m1.hesse()

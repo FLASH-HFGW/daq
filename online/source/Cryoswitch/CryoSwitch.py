@@ -9,6 +9,27 @@ from pyftdi import gpio
 from pyftdi.ftdi import Ftdi
 from qcodes.instrument_drivers.AimTTi import _AimTTi_PL_P
 import time
+import re
+from urllib.request import urlopen
+
+#funzione scritta da ChatGPT per gestire i comandi rack inviati dal browser tramite MIDAS JRPC
+def rack_rpc_handler(client, cmd, args, max_len):
+    """Send browser rack commands from the DAQ host, via MIDAS JRPC."""
+    try:
+        if cmd != "rack_set" or re.fullmatch(r"SET[A-D]=[01]", args) is None:
+            raise ValueError("Comando rack non valido")
+        with urlopen("http://192.168.2.113/:" + args, timeout=2) as response:
+            reply = response.read(101)
+        # The rack returns its HTML interface for unsupported commands.
+        if not reply or len(reply) > 100 or reply.lstrip().startswith(b"<"):
+            raise ValueError("Risposta non valida dal rack Mini-Circuits")
+        result = {"ok": True}
+    except Exception as error:
+        message = "Comando rack non eseguito: " + str(error)[:200]
+        client.msg(message)
+        result = {"ok": False, "error": message}
+    return midas.status_codes["SUCCESS"], json.dumps(result)
+
 
 class MySwitchEquipment(midas.frontend.EquipmentBase):
     """
@@ -204,6 +225,7 @@ class MyFrontend(midas.frontend.FrontendBase):
         # You can add equipment at any time before you call `run()`, but doing
         # it in __init__() seems logical.
         self.add_equipment(MySwitchEquipment(self.client))
+        self.client.register_jrpc_callback(rack_rpc_handler) #aggiunto da ChatGPT
         
         #a = self._enabled_equipment()[0]
         #print(a._is_active_for_state(self.run_state))
@@ -240,4 +262,3 @@ if __name__ == "__main__":
     # and call run() on it.
     with MyFrontend() as my_fe:
         my_fe.run()
-

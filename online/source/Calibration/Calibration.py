@@ -23,11 +23,9 @@ MODE_FREQUENCY_PATHS = [
 
 AUTO_DETECT_COARSE_SPAN_HZ = 10e6
 AUTO_DETECT_FINE_SPAN_HZ = 2e6
-AUTO_DETECT_MODE2_OFFSET_HZ = 45e6
-AUTO_DETECT_MODE3_OFFSET_HZ = 104e6
 AUTO_DETECT_NPOINTS = 2001
 AUTO_DETECT_IFBW_HZ = 300
-AUTO_DETECT_POWER_DBM = -47
+AUTO_DETECT_POWER_DBM = -58
 AUTO_DETECT_VISA_TIMEOUT_MS = 120000
 AUTO_DETECT_SWEEP_MARGIN_S = 0.25
 
@@ -148,6 +146,7 @@ class MyVNAEquipment(midas.frontend.EquipmentBase):
             sweep_time_s
             + max(AUTO_DETECT_SWEEP_MARGIN_S, 0.1 * sweep_time_s)
         )
+        self.vna.autoscale(trace=1)
 
     def _move_marker_to_absolute_maximum(self):
         """
@@ -232,11 +231,13 @@ class MyVNAEquipment(midas.frontend.EquipmentBase):
         self.vna.format(format=settings["format"])
 
     def _run_auto_detect(self):
-        previous_mode1_hz = float(self.client.odb_get(MODE_FREQUENCY_PATHS[0]))
+        previous_modes_hz = [
+            float(self.client.odb_get(path)) for path in MODE_FREQUENCY_PATHS
+        ]
 
-        if not np.isfinite(previous_mode1_hz) or previous_mode1_hz <= 0:
+        if not all(np.isfinite(f) and f > 0 for f in previous_modes_hz):
             raise ValueError(
-                "freq_mode1 must contain the previous positive frequency in Hz"
+                "freq_mode1/2/3 must contain the previous positive frequencies in Hz"
             )
 
         previous_settings = self._capture_vna_settings()
@@ -254,13 +255,9 @@ class MyVNAEquipment(midas.frontend.EquipmentBase):
             self.vna.inst.write(":INIT1:CONT OFF")
             self.vna.output(1)
 
-            mode1_hz = self._find_mode_frequency(1, previous_mode1_hz)
-            mode2_hz = self._find_mode_frequency(
-                2, mode1_hz + AUTO_DETECT_MODE2_OFFSET_HZ
-            )
-            mode3_hz = self._find_mode_frequency(
-                3, mode1_hz + AUTO_DETECT_MODE3_OFFSET_HZ
-            )
+            mode1_hz = self._find_mode_frequency(1, previous_modes_hz[0])
+            mode2_hz = self._find_mode_frequency(2, previous_modes_hz[1])
+            mode3_hz = self._find_mode_frequency(3, previous_modes_hz[2])
 
             for odb_path, frequency_hz in zip(
                 MODE_FREQUENCY_PATHS,
@@ -286,7 +283,7 @@ class MyVNAEquipment(midas.frontend.EquipmentBase):
             )
             self.client.odb_set(
                 "/Equipment/{:}/Variables/Center_Hz".format(self.equip_name),
-                mode3_hz,
+                mode1_hz,
             )
             self.client.odb_set(
                 "/Equipment/{:}/Variables/Span_Hz".format(self.equip_name),
@@ -300,6 +297,13 @@ class MyVNAEquipment(midas.frontend.EquipmentBase):
                 "/Equipment/{:}/Variables/hasChanged".format(self.equip_name),
                 False,
             )
+            self.client.odb_set(
+                "/Equipment/{:}/vnaCalib/Description".format(self.equip_name),
+                "Mode1",
+            )
+
+            # leave the VNA centered on mode 1
+            self.vna.center(mode1_hz)
 
             auto_detect_completed = True
 
@@ -356,31 +360,52 @@ class MyVNAEquipment(midas.frontend.EquipmentBase):
         hasChanged = self.client.odb_get("/Equipment/{:}/Variables/{:}".format(self.equip_name, "hasChanged"))
         twpaCalib = self.client.odb_get("/Equipment/{:}/twpaCalib/{:}".format(self.equip_name,"twpaCalib"))
 
-        #executes twpa working point calibration
+        ######executes twpa working point calibration with CW freq on VNA
+        # if twpaCalib == True:
+
+        #     self.vna.output(1)
+        #     self.vna.inst.write(':INIT1')
+        #     time.sleep(0.04)
+        #     #retrieve data from VNA sweep
+        #     y1, y2 = self.vna.read_znb()
+
+        #     self.client.odb_set("/Equipment/LocalOscill/twpaCalib/{:}".format("Max_S21"), y1)
+
+        #     filepathname = self.client.odb_get("/Equipment/LocalOscill/twpaCalib/{:}".format("File_path_name"))
+        #     f = open(filepathname, 'a')
+        #     if f is not None:
+        #         f.write(f"{float(y1)}\n")
+        #     else:
+        #         self.client.msg("ERROR!! twpaPumpMap_LO file not found. Cannot save twpaCalib data.")
+
+        #     twpaCalib = False
+        #     self.client.odb_set("/Equipment/{:}/twpaCalib/{:}".format(self.equip_name, "twpaCalib"), twpaCalib)
+
+
+        #######executes twpa working point calibration averaging VNA sweeps
         if twpaCalib == True:
-            #start1= time.time()
-            #print('start',start1)
 
             self.vna.output(1)
             self.vna.inst.write(':INIT1')
             time.sleep(0.04)
             #retrieve data from VNA sweep
             y1, y2 = self.vna.read_znb()
+            self.vna.autoscale(trace=1)
 
-            self.client.odb_set("/Equipment/LocalOscill/twpaCalib/{:}".format("Max_S21"), y1)
+            avg = np.mean(y1)
+            self.client.odb_set("/Equipment/LocalOscill/twpaCalib/{:}".format("Max_S21"), avg)
 
             filepathname = self.client.odb_get("/Equipment/LocalOscill/twpaCalib/{:}".format("File_path_name"))
             f = open(filepathname, 'a')
             if f is not None:
-                f.write(f"{float(y1)}\n")
+                f.write(f"{float(avg)}\n")
             else:
                 self.client.msg("ERROR!! twpaPumpMap_LO file not found. Cannot save twpaCalib data.")
 
             twpaCalib = False
             self.client.odb_set("/Equipment/{:}/twpaCalib/{:}".format(self.equip_name, "twpaCalib"), twpaCalib)
 
-            #stop1 = time.time()
-            #print('has changed time tot time',stop1-start1)
+
 
         if hasChanged == True:
             Get_HTTP_Result("SETD=0")   # Set switch D
@@ -531,13 +556,23 @@ class MyVNAEquipment(midas.frontend.EquipmentBase):
                     time.sleep(float(sweep_time))
                     self.vna.autoscale(trace=1)
 
+                elif calibState == "cont":
+                    self.vna.output(1)
+                    self.vna.trigger_mode(mode='CONT', state='ON')
+                    sweep_time = self.vna.inst.query(':SENS1:SWE:TIME?')
+                    time.sleep(float(sweep_time))
+                    self.vna.autoscale(trace=1)
+                    self._move_marker_to_absolute_maximum()
+
+
+                #stops the sweep, unless continuous sweep was requested
+                if calibState != "cont":
+                    self.vna.trigger_mode(mode='CONT', state='OFF')
+                    self.vna.output(0)
 
                 #resets calibState flag
                 calibState = '0'
                 self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equip_name, "Calib_state"), calibState)
-
-                self.vna.trigger_mode(mode='CONT', state='OFF')
-                self.vna.output(0)
 
                 start_calib = False
                 self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equip_name, "Start_Calib"), start_calib)
@@ -621,8 +656,7 @@ class MySAEquipment(midas.frontend.EquipmentBase):
         
         # You can set the status of the equipment (appears in the midas status page)
         self.set_status("SA Initialized")
-        
-        
+              
     def readout_func(self):
 
         hasChanged = self.client.odb_get("/Equipment/{:}/Variables/{:}".format(self.equip_name, "hasChanged"))
@@ -701,7 +735,6 @@ class MySAEquipment(midas.frontend.EquipmentBase):
         
         return None
     
-        
 
 
 class MyFrontend(midas.frontend.FrontendBase):

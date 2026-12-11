@@ -227,17 +227,24 @@ class MyLOEquipment(midas.frontend.EquipmentBase):
             
             
 
+        # #starts daq electronics calibration
+        # if Calib == True:
+        #     f_start = self.client.odb_get("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "f_start"))
+        #     f_stop = self.client.odb_get("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "f_stop"))
+        #     N = self.client.odb_get("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "N_steps"))
+        #     freqs = np.linspace(f_start, f_stop, N+1)
+        #     self.client.odb_set("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "freqs"), freqs)
+
+        #     val = self.client.odb_get("/Equipment/{:}/Variables/{:}".format(self.equip_name, "freq Pump"))
+        #     self.KSpump.freq(val)
+        #     #self.client.odb_set("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "Calib"), False)
+
         #starts daq electronics calibration
         if Calib == True:
-            f_start = self.client.odb_get("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "f_start"))
-            f_stop = self.client.odb_get("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "f_stop"))
-            N = self.client.odb_get("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "N_steps"))
-            freqs = np.linspace(f_start, f_stop, N+1)
-            self.client.odb_set("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "freqs"), freqs)
 
             val = self.client.odb_get("/Equipment/{:}/Variables/{:}".format(self.equip_name, "freq Pump"))
             self.KSpump.freq(val)
-            #self.client.odb_set("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "Calib"), False)
+            self.client.odb_set("/Equipment/{:}/daqCalibration/{:}".format(self.equip_name, "Calib"), False)
 
         
         global writebank
@@ -296,14 +303,38 @@ class MyFrontend(midas.frontend.FrontendBase):
         self.client.msg("Frontend has seen start of run number %d" % run_number)
 
         with_LO = self.client.odb_get("/Experiment/Run Parameters/{:}".format("With_LO"))
+        with_TWPA = self.client.odb_get("/Experiment/Run Parameters/{:}".format("With_TWPA"))
 
         if with_LO:
+            #calcola le frequenze dei LO dalle frequenze dei modi della cavita
+            fmode1 = self.client.odb_get("/Equipment/VNA/vnaCalib/{:}".format("freq_mode1"))
+            fmode2 = self.client.odb_get("/Equipment/VNA/vnaCalib/{:}".format("freq_mode2"))
+            fmode3 = self.client.odb_get("/Equipment/VNA/vnaCalib/{:}".format("freq_mode3"))
+
+            freqRS = float(round(fmode1 - 1.25e6))
+            freqTeledCh1 = float(round(fmode2 - freqRS - 1.25e6))
+            freqTeledCh2 = float(round(fmode3 - freqRS - 1.25e6))
+
+            #setta le frequenze sugli strumenti e le scrive in ODB
+            self.equipment['LocalOscill'].RShandler.freq(freqRS)
+            self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "freq RS"), freqRS)
+            self.equipment['LocalOscill'].Teledyne.freq(1,freqTeledCh1)
+            self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "freq Teled Ch1"), freqTeledCh1)
+            self.equipment['LocalOscill'].Teledyne.freq(2,freqTeledCh2)
+            self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "freq Teled Ch2"), freqTeledCh2)
+
+            self.client.msg("LO frequencies from cavity modes: RS {:.0f} Hz, Teled Ch1 {:.0f} Hz, Teled Ch2 {:.0f} Hz".format(freqRS, freqTeledCh1, freqTeledCh2))
+
             self.equipment['LocalOscill'].RShandler.output(1)
             self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff RS"), 1)
             self.equipment['LocalOscill'].Teledyne.output(1,'ON')
             self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff Teled Ch1"), 1)
             self.equipment['LocalOscill'].Teledyne.output(2,'ON')
             self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff Teled Ch2"), 1)
+
+        if with_TWPA:
+            self.equipment['LocalOscill'].KSpump.output(1)
+            self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff Pump"), 1)
 
         global writebank
         writebank  = True
@@ -315,6 +346,8 @@ class MyFrontend(midas.frontend.FrontendBase):
         self.client.msg("Frontend has seen end of run number %d" % run_number)
 
         with_LO = self.client.odb_get("/Experiment/Run Parameters/{:}".format("With_LO"))
+        #with_TWPA = self.client.odb_get("/Experiment/Run Parameters/{:}".format("With_TWPA"))
+
         if with_LO:
             self.equipment['LocalOscill'].RShandler.output(0)
             self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff RS"), 0)
@@ -322,6 +355,11 @@ class MyFrontend(midas.frontend.FrontendBase):
             self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff Teled Ch1"), 0)
             self.equipment['LocalOscill'].Teledyne.output(2,'OFF')
             self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff Teled Ch2"), 0)
+
+        #la pompa del TWPA resta accesa a fine run
+        # if with_TWPA:
+        #     self.equipment['LocalOscill'].KSpump.output(0)
+        #     self.client.odb_set("/Equipment/{:}/Variables/{:}".format(self.equipment['LocalOscill'].equip_name, "onoff Pump"), 0)
 
         return midas.status_codes["SUCCESS"]
     

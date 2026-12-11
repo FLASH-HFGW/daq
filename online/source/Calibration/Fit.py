@@ -25,18 +25,16 @@ FIT_REQUEST_PATH = "/Equipment/VNA/Fit/Request"
 FIT_RESULT_PATH = "/Equipment/VNA/Fit/Result"
 CALIBRATION_DIR = Path("~/data/calib").expanduser()
 PLOT_DIR = Path(__file__).resolve().parents[2] / "custom"
-VALID_MODES = {"Mode1": "modo1", "Mode2": "modo2", "Mode3": "modo3"}
+VALID_MODES = {"Mode1", "Mode2", "Mode3"}
 EXPECTED_SCATTERING_PARAMETERS = {"S21", "S22", "S12"}
 
 
 def latest_calibration_files(directory, mode, limit=3):
-    try:
-        filename_mode = VALID_MODES[mode]
-    except KeyError:
+    if mode not in VALID_MODES:
         raise ValueError("Modalita di fit non valida: {}".format(mode))
 
     filename_pattern = re.compile(
-        r"^S\d{{2}}[^_]*_{}_.+\.txt$".format(re.escape(filename_mode)),
+        r"^S\d{{2}}[^_]*_{}_.+\.txt$".format(re.escape(mode)),
         re.IGNORECASE,
     )
     files = (
@@ -99,6 +97,18 @@ def read_fit_request(client):
     automatic_indices = [PARAMETER_NAMES.index(name) for name in automatic_abs]
     if beta2_auto:
         automatic_indices.append(beta2_index)
+
+    fixed = request.get("fixed", [])
+    if not isinstance(fixed, list) or any(name not in PARAMETER_NAMES for name in fixed):
+        raise ValueError("Lista dei parametri fissati non valida")
+    fixed_automatic = [
+        name for name in fixed
+        if PARAMETER_NAMES.index(name) in automatic_indices
+    ]
+    if fixed_automatic:
+        raise ValueError(
+            "Inserisci Guess Val per fissare: {}".format(", ".join(fixed_automatic))
+        )
     raw_guess = request.get("guess")
     if isinstance(raw_guess, list) and len(raw_guess) == len(PARAMETER_NAMES):
         raw_guess = raw_guess.copy()
@@ -149,7 +159,7 @@ def read_fit_request(client):
         ):
             raise ValueError("Il range di frequenza S22 non e valido")
 
-    return mode, fmin_hz, fmax_hz, guess, minimum, maximum, beta2_auto, automatic_abs, automatic_limits
+    return mode, fmin_hz, fmax_hz, guess, minimum, maximum, beta2_auto, automatic_abs, automatic_limits, fixed
 
 
 def frequency_endpoints(path):
@@ -308,6 +318,7 @@ def fit_result_as_json(fit, fmin_hz, fmax_hz, loaded_q, initial_beta2, initial_a
                 "name": name,
                 "value": finite_float(fit.values[index]),
                 "error": finite_float(fit.errors[index]),
+                "fixed": bool(fit.fixed[index]),
             }
         )
 
@@ -348,6 +359,7 @@ def main():
                 beta2_auto,
                 automatic_abs,
                 automatic_limits,
+                fixed,
             ) = read_fit_request(client)
             latest_files = latest_calibration_files(CALIBRATION_DIR, mode)
 
@@ -418,6 +430,7 @@ def main():
                 PARAMETER_NAMES,
                 minimum,
                 maximum,
+                fixed=fixed,
             )
 
             for parameter, (frequency, magnitude, fit_curve) in datasets.items():

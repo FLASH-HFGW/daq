@@ -219,3 +219,7 @@ online/.SHM_TYPE.TXT
 online/.SYSMSG.SHM
 online/.SYSTEM.SHM
 online/midas.log
+online/custom/*.pdf
+online/custom/*.png
+
+online/htpasswd.txt

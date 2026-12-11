@@ -223,3 +223,4 @@ online/custom/*.pdf
 online/custom/*.png
 
 online/htpasswd.txt
+online/logs/*

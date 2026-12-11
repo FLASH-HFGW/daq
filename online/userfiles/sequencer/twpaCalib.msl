@@ -1,10 +1,10 @@
-PARAM fstart, "calib freq start", 7.8e9
-PARAM fstop, "calib freq stop", 8.1e9
+PARAM fstart, "calib freq start", 7.7e9
+PARAM fstop, "calib freq stop", 8.0e9
 PARAM nfreqs, "n frequency steps", 60
 SET fstep, ($fstop - $fstart) / $nfreqs
 
-PARAM pstart, "calib power start", -16
-PARAM pstop, "calib power stop", -10
+PARAM pstart, "calib power start", -8
+PARAM pstop, "calib power stop", -2
 PARAM npow, "n power steps", 40
 SET pstep, ($pstop - $pstart) / $npow
 
@@ -29,7 +29,7 @@ ODBSET "/Equipment/VNA/Variables/Format", "MLOG"
 ODBSET "/Equipment/VNA/Variables/Npoints", 1
 ODBSET "/Equipment/VNA/Variables/IFBW_Hz", 300
 ODBSET "/Equipment/VNA/Variables/Span_Hz", 1
-ODBSET "/Equipment/VNA/Variables/Power_dBm", -40
+ODBSET "/Equipment/VNA/Variables/Power_dBm", -60
 
 ODBSET "/Equipment/LocalOscill/twpaCalib/New_file", 1
 ODBSET "/Equipment/LocalOscill/Variables/onoff Pump", 1
@@ -88,7 +88,11 @@ ENDLOOP
 ODBSET "/Equipment/LocalOscill/twpaCalib/twpaCalib", 0
 ODBSET "/Equipment/VNA/twpaCalib/twpaCalib", 0
 ODBSET "/Equipment/LocalOscill/Variables/onoff Pump", 0
+ODBGET "/Equipment/LocalOscill/twpaCalib/Max_S21_freq", max_S21_freq
+ODBGET "/Equipment/LocalOscill/twpaCalib/Max_S21_pow", max_S21_pow
+ODBSET "/Equipment/LocalOscill/Variables/freq Pump", $max_S21_freq
+ODBSET "/Equipment/LocalOscill/Variables/power Pump", $max_S21_pow
 ODBSET "/Equipment/LocalOscill/Variables/hasChanged", 1
-WAIT ODBvalue, "/Equipment/VNA/Variables/hasChanged", ==, 0
+WAIT ODBvalue, "/Equipment/LocalOscill/Variables/hasChanged", ==, 0
 
 MSG "TWPA calibration completed"

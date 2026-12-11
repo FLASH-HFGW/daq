@@ -1,0 +1,77 @@
+PARAM nev, "number of events", 1
+PARAM power, "Pump power", -60
+PARAM nsteps, "n steps", 61
+
+RUNDESCRIPTION "DAQ calibration Run3, from -3MHz to +3MHz around each LO"
+
+ODBSET "/Equipment/LocalOscill/Variables/power Pump", $power
+ODBSET "/Equipment/LocalOscill/daqCalibration/N_steps", $nsteps
+
+ODBSET "/Logger/Write data", 1
+ODBSET "/Experiment/Run Parameters/With_LO", 1
+ODBSET "/Equipment/Netbox/Common/Event limit", $nev
+
+ODBSET "/Equipment/LocalOscill/Variables/onoff Pump", 1
+
+# scan di +-3 MHz attorno a ciascuno dei tre modi
+LOOP m, 1, 2, 3
+
+   # m=1: LO RS ; m=2: LO RS + Teled Ch1 ; m=3: LO RS + Teled Ch2
+   ODBGET "/Equipment/LocalOscill/Variables/freq RS", f_RS
+   SET f_LO, $f_RS
+   IF $m == 2
+      ODBGET "/Equipment/LocalOscill/Variables/freq Teled Ch1", f_T1
+      SET f_LO, $f_RS + $f_T1
+   ENDIF
+   IF $m == 3
+      ODBGET "/Equipment/LocalOscill/Variables/freq Teled Ch2", f_T2
+      SET f_LO, $f_RS + $f_T2
+   ENDIF
+
+   SET fstart, $f_LO - 3e6
+   SET fstop, $f_LO + 3e6
+   SET fstep, ($fstop - $fstart)/$nsteps
+   SET fscan, $fstart
+
+   ODBSET "/Equipment/LocalOscill/daqCalibration/f_start", $fstart
+   ODBSET "/Equipment/LocalOscill/daqCalibration/f_stop", $fstop
+
+   ODBSET "/Equipment/LocalOscill/Variables/freq Pump", $fstart
+   ODBSET "/Equipment/LocalOscill/Variables/hasChanged", 1
+   WAIT ODBvalue, "/Equipment/LocalOscill/Variables/hasChanged", ==, 0
+
+   LOOP i, $nsteps
+      ODBSET "/Custom/Rucio run status", 0
+      ODBSET "/Equipment/LocalOscill/Variables/freq Pump", $fscan
+      ODBSET "/Equipment/LocalOscill/daqCalibration/Calib", 1
+
+      WAIT ODBvalue, "/Equipment/LocalOscill/daqCalibration/Calib", ==, 0
+      WAIT seconds, 0.03
+
+      TRANSITION start
+      WAIT ODBvalue, "/Runinfo/State", ==, 1
+
+      # small settle time for hardware/FE cleanup
+      WAIT seconds, 0.1
+      WAIT ODBvalue, "/Custom/Rucio run status", ==, 1
+
+      SET fscan, $fscan + $fstep
+
+   ENDLOOP
+
+ENDLOOP
+
+ODBSET "/Equipment/LocalOscill/daqCalibration/Calib", 0
+ODBSET "/Equipment/LocalOscill/Variables/onoff Pump", 0
+
+# rimetto freq pump e power pump a valori per il twpa
+ODBGET "/Equipment/LocalOscill/twpaCalib/Max_S21_freq", max_S21_freq
+ODBGET "/Equipment/LocalOscill/twpaCalib/Max_S21_pow", max_S21_pow
+ODBSET "/Equipment/LocalOscill/Variables/freq Pump", $max_S21_freq
+ODBSET "/Equipment/LocalOscill/Variables/power Pump", $max_S21_pow
+
+ODBSET "/Equipment/LocalOscill/Variables/hasChanged", 1
+WAIT ODBvalue, "/Equipment/LocalOscill/Variables/hasChanged", ==, 0
+
+
+MSG "All runs completed"

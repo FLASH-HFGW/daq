@@ -1,14 +1,17 @@
-COMMENT 5 runs of 500 events each (delta method)
-# Set the auto-stop limit (this part you already know works)
-PARAM nruns, "Number of runs", 18
-PARAM nev,   "Events per run", 1000
-PARAM range, "Input range (mV) of ADC channels", 5000
-
-RUNDESCRIPTION "QUAX-Run2 - subrun 3. 18 runs 1000 ev"
-ODBSET "/Logger/Write data", 1
-ODBSET "/Experiment/Run Parameters/With_LO", 1
+#
 ODBSET "/Equipment/CryoSwitch/Variables/RT1_set", 1
 ODBSET "/Equipment/CryoSwitch/Variables/CR1_set", 2
+
+PARAM nruns, "Number of runs", 35
+PARAM nev,   "Events per run", 1000
+PARAM range, "Input range (mV) of ADC", 2000
+PARAM desc,  "Run description", "QUAX Run3 SubRun36 axion 01 Dec - 120 min"
+
+ODBSET "/Experiment/Run Parameters/Run Description", $desc
+ODBSET "/Logger/Write data", 1
+ODBSET "/Experiment/Run Parameters/With_LO", 1
+ODBSET "/Experiment/Run Parameters/With_TWPA", 1
+
 
 ODBSET "/Equipment/Netbox/Common/Event limit", $nev
 
